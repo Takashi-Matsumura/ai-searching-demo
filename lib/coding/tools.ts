@@ -87,16 +87,16 @@ export type CodingToolResult = {
 
 /**
  * 比較実験用の切り替え。
- * - readFormat: read_file の「行番号と本文の区切り」。spaces=空白2つ（既定）/ tab=タブ（cat -n と同じ）/ bar=「│」
+ * - readFormat: read_file の「行番号と本文の区切り」。spaces=空白2つ / tab=タブ（cat -n と同じ・既定）/ bar=「│」
  * - editMatch: edit_file の照合。strict=完全一致のみ（既定）/ indent=完全一致がなければ行頭の空白のずれを許して照合し、new_text のインデントも補正する
  */
 export type CodingVariant = { readFormat: "spaces" | "tab" | "bar"; editMatch: "strict" | "indent" };
-export const DEFAULT_VARIANT: CodingVariant = { readFormat: "spaces", editMatch: "strict" };
+export const DEFAULT_VARIANT: CodingVariant = { readFormat: "tab", editMatch: "strict" };
 
 export function parseVariant(v: unknown): CodingVariant {
   const o = (v ?? {}) as Record<string, unknown>;
   return {
-    readFormat: o.readFormat === "tab" || o.readFormat === "bar" ? o.readFormat : DEFAULT_VARIANT.readFormat,
+    readFormat: o.readFormat === "spaces" || o.readFormat === "tab" || o.readFormat === "bar" ? o.readFormat : DEFAULT_VARIANT.readFormat,
     editMatch: o.editMatch === "indent" ? "indent" : DEFAULT_VARIANT.editMatch,
   };
 }
