@@ -1,6 +1,6 @@
 import { chat, type ChatMessage, type Usage } from "../llm";
 import type { ModelRef } from "../providers";
-import { CODING_TOOLS, runCodingTool, type CodingToolResult } from "./tools";
+import { CODING_TOOLS, DEFAULT_VARIANT, runCodingTool, type CodingToolResult, type CodingVariant } from "./tools";
 import { createWorkspace, getTask, removeWorkspace, runTests } from "./workspace";
 
 export const CODING_MAX_STEPS = 20;
@@ -22,7 +22,7 @@ export const CODING_SYSTEM_PROMPT = `あなたは TypeScript プロジェクト�
 - テストファイル（test/ 以下）は変更しない。`;
 
 export type CodingEvent =
-  | { type: "start"; taskId: string; title: string; instruction: string; chatModel: string }
+  | { type: "start"; taskId: string; title: string; instruction: string; chatModel: string; variant: CodingVariant }
   | {
       type: "llm";
       step: number;
@@ -49,12 +49,17 @@ export type CodingEvent =
     }
   | { type: "error"; message: string };
 
-export async function* runCodingAgent(taskId: string, model: ModelRef, signal?: AbortSignal): AsyncGenerator<CodingEvent> {
+export async function* runCodingAgent(
+  taskId: string,
+  model: ModelRef,
+  signal?: AbortSignal,
+  variant: CodingVariant = DEFAULT_VARIANT,
+): AsyncGenerator<CodingEvent> {
   const started = Date.now();
   const task = await getTask(taskId);
   const ws = await createWorkspace(taskId);
   try {
-    yield* loop(task, ws, model, started, signal);
+    yield* loop(task, ws, model, started, signal, variant);
   } finally {
     // 正常終了でも、エラーや中止（ブラウザを閉じた等）でも作業フォルダを消す
     await removeWorkspace(ws);
@@ -66,9 +71,10 @@ async function* loop(
   ws: string,
   model: ModelRef,
   started: number,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  variant: CodingVariant,
 ): AsyncGenerator<CodingEvent> {
-  yield { type: "start", taskId: task.id, title: task.title, instruction: task.instruction, chatModel: model.key };
+  yield { type: "start", taskId: task.id, title: task.title, instruction: task.instruction, chatModel: model.key, variant };
 
   const messages: ChatMessage[] = [
     { role: "system", content: CODING_SYSTEM_PROMPT },
@@ -116,7 +122,7 @@ async function* loop(
     messages.push({ role: "assistant", content: res.content || null, tool_calls: res.toolCalls });
     for (const call of res.toolCalls) {
       const t1 = Date.now();
-      const result = await runCodingTool(ws, call.function.name, call.function.arguments, signal);
+      const result = await runCodingTool(ws, call.function.name, call.function.arguments, signal, variant);
       toolCalls++;
       if (result.diff?.path.startsWith("test/")) testsTouched = true;
       yield { type: "tool", step, id: call.id, name: call.function.name, args: call.function.arguments, ms: Date.now() - t1, ...result };

@@ -85,10 +85,34 @@ export type CodingToolResult = {
   tests?: { pass: number; fail: number; passed: boolean };
 };
 
+/**
+ * 比較実験用の切り替え。
+ * - readFormat: read_file の「行番号と本文の区切り」。spaces=空白2つ（既定）/ tab=タブ（cat -n と同じ）/ bar=「│」
+ * - editMatch: edit_file の照合。strict=完全一致のみ（既定）/ indent=完全一致がなければ行頭の空白のずれを許して照合し、new_text のインデントも補正する
+ */
+export type CodingVariant = { readFormat: "spaces" | "tab" | "bar"; editMatch: "strict" | "indent" };
+export const DEFAULT_VARIANT: CodingVariant = { readFormat: "spaces", editMatch: "strict" };
+
+export function parseVariant(v: unknown): CodingVariant {
+  const o = (v ?? {}) as Record<string, unknown>;
+  return {
+    readFormat: o.readFormat === "tab" || o.readFormat === "bar" ? o.readFormat : DEFAULT_VARIANT.readFormat,
+    editMatch: o.editMatch === "indent" ? "indent" : DEFAULT_VARIANT.editMatch,
+  };
+}
+
+const SEPARATORS = { spaces: "  ", tab: "\t", bar: "│" } as const;
+
 const MAX = 8000;
 const cut = (s: string) => (s.length > MAX ? s.slice(0, MAX) + `\n…（${s.length - MAX}文字省略）` : s);
 
-export async function runCodingTool(ws: string, name: string, rawArgs: string, signal?: AbortSignal): Promise<CodingToolResult> {
+export async function runCodingTool(
+  ws: string,
+  name: string,
+  rawArgs: string,
+  signal?: AbortSignal,
+  variant: CodingVariant = DEFAULT_VARIANT,
+): Promise<CodingToolResult> {
   let a: Record<string, unknown>;
   try {
     a = rawArgs ? JSON.parse(rawArgs) : {};
@@ -108,7 +132,7 @@ export async function runCodingTool(ws: string, name: string, rawArgs: string, s
         const text = await readFile(abs, "utf8");
         const body = text
           .split("\n")
-          .map((l, i) => `${String(i + 1).padStart(4)}  ${l}`)
+          .map((l, i) => `${String(i + 1).padStart(4)}${SEPARATORS[variant.readFormat]}${l}`)
           .join("\n");
         return { command: `cat -n ${rel(abs)}`, output: cut(body) };
       }
@@ -129,8 +153,14 @@ export async function runCodingTool(ws: string, name: string, rawArgs: string, s
         const newText = String(a.new_text ?? "");
         if (!oldText) throw new Error("old_text が空です");
         const count = before.split(oldText).length - 1;
-        if (count === 0) throw new Error("old_text がファイル内に見つかりません。read_file で現在の内容を確認し、空白やインデントも含めて正確に指定してください");
         if (count > 1) throw new Error(`old_text がファイル内に ${count} 箇所あります。前後の行も含めて一意になるようにしてください`);
+        if (count === 0) {
+          const fixed = variant.editMatch === "indent" ? indentTolerantReplace(before, oldText, newText) : null;
+          if (fixed === "ambiguous") throw new Error("old_text が（インデントを無視すると）ファイル内に複数箇所あります。前後の行も含めて一意になるようにしてください");
+          if (!fixed) throw new Error("old_text がファイル内に見つかりません。read_file で現在の内容を確認し、空白やインデントも含めて正確に指定してください");
+          await writeFile(abs, fixed);
+          return { command: `edit ${rel(abs)}`, output: "編集しました（行頭の空白のずれを補正しました）", diff: { path: rel(abs), before, after: fixed } };
+        }
         const after = before.replace(oldText, () => newText);
         await writeFile(abs, after);
         return { command: `edit ${rel(abs)}`, output: "編集しました", diff: { path: rel(abs), before, after } };
@@ -169,4 +199,47 @@ async function walk(dir: string): Promise<string[]> {
     else if (e.isFile()) out.push(p);
   }
   return out;
+}
+
+const indentOf = (l: string) => l.length - l.trimStart().length;
+
+/**
+ * 行頭（と行末）の空白を無視して old_text を探し、見つかれば置き換えた全文を返す。
+ * new_text のインデントは、照合した行どうしの対応（倍率 → 差分の順に、全行で一貫するもの）で補正する。
+ * 見つからなければ null、複数あれば "ambiguous"。
+ */
+export function indentTolerantReplace(text: string, oldText: string, newText: string): string | null | "ambiguous" {
+  const lines = text.split("\n");
+  const oldLines = oldText.replace(/^\n+|\n+$/g, "").split("\n");
+  const norm = (l: string) => l.trim();
+  if (!oldLines.some((l) => norm(l))) return null;
+  const hits: number[] = [];
+  for (let i = 0; i + oldLines.length <= lines.length; i++) {
+    if (oldLines.every((l, j) => norm(l) === norm(lines[i + j]))) hits.push(i);
+  }
+  if (hits.length === 0) return null;
+  if (hits.length > 1) return "ambiguous";
+  const start = hits[0];
+
+  // 照合した行のインデントの対応（空行は除く）
+  const pairs = oldLines
+    .map((l, j) => [indentOf(l), indentOf(lines[start + j])] as const)
+    .filter((_, j) => norm(oldLines[j]) !== "");
+  const nonzero = pairs.filter(([o]) => o > 0);
+  const ratio = nonzero.length ? nonzero[0][1] / nonzero[0][0] : NaN;
+  const diff = pairs[0][1] - pairs[0][0];
+  let fix: (n: number) => number;
+  if (nonzero.length && pairs.every(([o, f]) => Math.round(o * ratio) === f)) fix = (n) => Math.round(n * ratio);
+  else if (pairs.every(([o, f]) => o + diff === f)) fix = (n) => Math.max(0, n + diff);
+  else {
+    const map = new Map(pairs);
+    fix = (n) => map.get(n) ?? Math.max(0, n + diff);
+  }
+  // 補正後の空白文字は、ファイルで使われている方（タブ or 空白）に揃える
+  const ch = lines.slice(start, start + oldLines.length).some((l) => l.startsWith("\t")) ? "\t" : " ";
+  const newLines = newText
+    .replace(/^\n+|\n+$/g, "")
+    .split("\n")
+    .map((l) => (l.trim() === "" ? "" : ch.repeat(fix(indentOf(l))) + l.trimStart()));
+  return [...lines.slice(0, start), ...newLines, ...lines.slice(start + oldLines.length)].join("\n");
 }
