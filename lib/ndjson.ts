@@ -19,8 +19,9 @@ export function ndjsonResponse<T>(gen: (signal: AbortSignal) => AsyncGenerator<T
 }
 
 export async function readQuestion(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as { question?: unknown; topK?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { question?: unknown; topK?: unknown; embedModel?: unknown };
   const question = typeof body.question === "string" ? body.question.trim().slice(0, 500) : "";
   const topK = Math.max(1, Math.min(10, Number(body.topK) || 4));
-  return { question, topK };
+  const embedModel = typeof body.embedModel === "string" ? body.embedModel : undefined;
+  return { question, topK, embedModel };
 }

@@ -5,10 +5,19 @@ import { PRESETS } from "@/lib/presets";
 import type { RagEvent } from "@/lib/rag";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileViewer, type ViewerState } from "./file-viewer";
+import { RetrievalEval } from "./retrieval-eval";
 import { AgentPanel, RagPanel, type RunState } from "./panels";
 import { Answer, FileOpenerContext } from "./rich-text";
 
-type Status = { ok: boolean; chatModel: string; embedModel: string; chatAvailable?: boolean; embedAvailable?: boolean };
+type EmbedModel = { id: string; loaded: boolean };
+type Status = {
+  ok: boolean;
+  chatModel: string;
+  embedModel: string;
+  chatAvailable?: boolean;
+  embedAvailable?: boolean;
+  embedModels: EmbedModel[];
+};
 
 /** NDJSON（1行1イベント）のレスポンスを読みながら onEvent を呼ぶ */
 async function streamEvents<T>(url: string, body: unknown, signal: AbortSignal, onEvent: (e: T) => void) {
@@ -73,15 +82,25 @@ export function SearchLab() {
   const [viewer, setViewer] = useState<ViewerState>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // RAG は埋め込みモデルを変えて2つまで並べられる（B は任意）
+  const [embedA, setEmbedA] = useState("");
+  const [embedB, setEmbedB] = useState("");
   const rag = useRun<RagEvent>("/api/rag");
+  const ragB = useRun<RagEvent>("/api/rag");
   const agent = useRun<AgentEvent>("/api/agentic");
-  const running = rag.state === "running" || agent.state === "running";
+  const running = rag.state === "running" || ragB.state === "running" || agent.state === "running";
+  const embedModels = status?.embedModels ?? [];
 
   useEffect(() => {
     fetch("/api/status")
       .then((r) => r.json())
-      .then(setStatus)
-      .catch(() => setStatus({ ok: false, chatModel: "?", embedModel: "?" }));
+      .then((s: Status) => {
+        setStatus(s);
+        setEmbedA(s.embedModel);
+        // 既定以外の埋め込みモデルがあれば、比較用として B に入れておく
+        setEmbedB(s.embedModels.find((m) => m.id !== s.embedModel)?.id ?? "");
+      })
+      .catch(() => setStatus({ ok: false, chatModel: "?", embedModel: "?", embedModels: [] }));
   }, []);
 
   const start = async () => {
@@ -90,12 +109,19 @@ export function SearchLab() {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
+    const jobs = [
+      () => rag.run({ question: q, topK, embedModel: embedA || undefined }, ac.signal),
+      ...(embedB ? [() => ragB.run({ question: q, topK, embedModel: embedB }, ac.signal)] : []),
+      () => agent.run({ question: q }, ac.signal),
+    ];
     if (mode === "parallel") {
-      await Promise.all([rag.run({ question: q, topK }, ac.signal), agent.run({ question: q }, ac.signal)]);
+      await Promise.all(jobs.map((j) => j()));
     } else {
       // ローカルLLMは同時に1件ずつしか処理できないことが多いので、既定は順番に実行（時間を公平に比べるため）
-      await rag.run({ question: q, topK }, ac.signal);
-      if (!ac.signal.aborted) await agent.run({ question: q }, ac.signal);
+      for (const j of jobs) {
+        if (ac.signal.aborted) break;
+        await j();
+      }
     }
   };
 
@@ -177,6 +203,8 @@ export function SearchLab() {
           </form>
 
           <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-zinc-600">
+            <ModelSelect label="RAG A の埋め込み" value={embedA} onChange={setEmbedA} models={embedModels} />
+            <ModelSelect label="RAG B の埋め込み" value={embedB} onChange={setEmbedB} models={embedModels} allowNone />
             <label className="flex items-center gap-2">
               RAG の取得件数 k
               <select
@@ -210,8 +238,9 @@ export function SearchLab() {
           )}
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-2">
-          <RagPanel events={rag.events} state={rag.state} elapsed={rag.elapsed} />
+        <div className={`grid gap-5 lg:grid-cols-2 ${embedB ? "xl:grid-cols-3" : ""}`}>
+          <RagPanel events={rag.events} state={rag.state} elapsed={rag.elapsed} model={embedA} tag={embedB ? "A" : undefined} />
+          {embedB && <RagPanel events={ragB.events} state={ragB.state} elapsed={ragB.elapsed} model={embedB} tag="B" />}
           <AgentPanel events={agent.events} state={agent.state} elapsed={agent.elapsed} />
         </div>
 
@@ -219,6 +248,8 @@ export function SearchLab() {
           回答や検索結果の中の <span className="text-sky-700 underline">ファイル名:行番号</span>{" "}
           をクリックすると、元の資料を開いて該当行を確認できます。
         </p>
+
+        <RetrievalEval models={embedModels.map((m) => m.id)} topK={topK} />
       </section>
       <FileViewer state={viewer} onClose={closeViewer} />
     </FileOpenerContext.Provider>
@@ -254,4 +285,34 @@ function StatusBar({ status }: { status: Status | null }) {
       )}
     </div>
   );
+}
+
+function ModelSelect(props: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  models: EmbedModel[];
+  allowNone?: boolean;
+}) {
+  return (
+    <label className="flex items-center gap-2">
+      {props.label}
+      <select
+        value={props.value}
+        onChange={(e) => props.onChange(e.target.value)}
+        className="max-w-56 rounded-md border border-zinc-300 px-2 py-1"
+      >
+        {props.allowNone && <option value="">なし</option>}
+        {props.models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {shortModel(m.id)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function shortModel(id: string) {
+  return id.split("/").pop()!.replace(/^text-embedding-/, "").replace(/\.gguf$/, "");
 }

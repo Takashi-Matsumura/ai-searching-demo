@@ -1,21 +1,21 @@
 import { connection } from "next/server";
-import { CHAT_MODEL, EMBED_MODEL, LLM_BASE_URL } from "@/lib/llm";
+import { CHAT_MODEL, EMBED_MODEL, LLM_BASE_URL, listModels } from "@/lib/llm";
 
-/** LM Studio に繋がるか、必要なモデルが読み込まれているかを返す */
+/** LM Studio に繋がるか、どのモデルが使えるかを返す */
 export async function GET() {
   await connection();
   try {
-    const res = await fetch(`${LLM_BASE_URL}/models`, { signal: AbortSignal.timeout(3000) });
-    const json = (await res.json()) as { data: { id: string }[] };
-    const ids = json.data.map((m) => m.id);
+    const models = await listModels();
+    const embedModels = models.filter((m) => m.type === "embeddings");
     return Response.json({
       ok: true,
       chatModel: CHAT_MODEL,
       embedModel: EMBED_MODEL,
-      chatAvailable: ids.includes(CHAT_MODEL),
-      embedAvailable: ids.includes(EMBED_MODEL),
+      chatAvailable: models.some((m) => m.id === CHAT_MODEL),
+      embedAvailable: embedModels.some((m) => m.id === EMBED_MODEL),
+      embedModels,
     });
   } catch {
-    return Response.json({ ok: false, chatModel: CHAT_MODEL, embedModel: EMBED_MODEL, baseUrl: LLM_BASE_URL });
+    return Response.json({ ok: false, chatModel: CHAT_MODEL, embedModel: EMBED_MODEL, baseUrl: LLM_BASE_URL, embedModels: [] });
   }
 }

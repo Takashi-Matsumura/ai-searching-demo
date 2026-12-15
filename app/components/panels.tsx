@@ -82,7 +82,19 @@ function ErrorBox({ message }: { message: string }) {
 // ─────────────────────────────────────────────────────────────
 // RAG パネル: 決まった4段のパイプラインを上から順に通るだけ
 // ─────────────────────────────────────────────────────────────
-export function RagPanel({ events, state, elapsed }: { events: RagEvent[]; state: RunState; elapsed: number }) {
+export function RagPanel({
+  events,
+  state,
+  elapsed,
+  model,
+  tag,
+}: {
+  events: RagEvent[];
+  state: RunState;
+  elapsed: number;
+  model: string;
+  tag?: string;
+}) {
   const index = events.find((e) => e.type === "index");
   const q = events.find((e) => e.type === "embed_query");
   const ret = events.find((e) => e.type === "retrieve");
@@ -93,8 +105,8 @@ export function RagPanel({ events, state, elapsed }: { events: RagEvent[]; state
   return (
     <PanelShell
       accent="amber"
-      title="RAG（ベクトル検索）"
-      subtitle="決まった手順を1回だけ通る。何を読むかは類似度の計算が決める"
+      title={`RAG${tag ? ` ${tag}` : ""}（ベクトル検索）`}
+      subtitle={`埋め込み: ${model.split("/").pop()?.replace(/^text-embedding-/, "") || "既定"} ／ 何を読むかは類似度の計算が決める`}
       state={state}
       elapsed={elapsed}
     >
@@ -110,6 +122,11 @@ export function RagPanel({ events, state, elapsed }: { events: RagEvent[]; state
                 <span className="text-zinc-400">
                   {index.cached ? "（作成済みのものを再利用）" : `（初回なので今作成: ${sec(index.ms)}）`}
                 </span>
+                {index.prefix && (
+                  <span className="block text-xs text-zinc-400">
+                    このモデルは質問の先頭に「{index.prefix.trim()}」（文書側にも専用の接頭辞）を付ける前提で学習されているため付けています
+                  </span>
+                )}
               </p>
             ) : (
               running && <Pending>資料をチャンクに分けてベクトル化しています…</Pending>
