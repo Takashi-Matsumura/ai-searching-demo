@@ -88,7 +88,7 @@ export type CodingToolResult = {
 const MAX = 8000;
 const cut = (s: string) => (s.length > MAX ? s.slice(0, MAX) + `\n…（${s.length - MAX}文字省略）` : s);
 
-export async function runCodingTool(ws: string, name: string, rawArgs: string): Promise<CodingToolResult> {
+export async function runCodingTool(ws: string, name: string, rawArgs: string, signal?: AbortSignal): Promise<CodingToolResult> {
   let a: Record<string, unknown>;
   try {
     a = rawArgs ? JSON.parse(rawArgs) : {};
@@ -143,7 +143,7 @@ export async function runCodingTool(ws: string, name: string, rawArgs: string): 
         return { command: `write ${rel(abs)}`, output: "書き込みました", diff: { path: rel(abs), before, after } };
       }
       case "run_tests": {
-        const r = await runTests(ws);
+        const r = await runTests(ws, signal);
         return {
           command: "node --test 'test/*.test.ts'",
           output: cut(`${r.passed ? "すべて成功" : "失敗あり"}（成功 ${r.pass} / 失敗 ${r.fail}）\n\n${r.output}`),

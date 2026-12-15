@@ -1,7 +1,7 @@
 import { chat, type ChatMessage, type Usage } from "../llm";
 import type { ModelRef } from "../providers";
 import { CODING_TOOLS, runCodingTool, type CodingToolResult } from "./tools";
-import { createWorkspace, getTask, runTests } from "./workspace";
+import { createWorkspace, getTask, removeWorkspace, runTests } from "./workspace";
 
 export const CODING_MAX_STEPS = 20;
 
@@ -41,7 +41,22 @@ export async function* runCodingAgent(taskId: string, model: ModelRef, signal?: 
   const started = Date.now();
   const task = await getTask(taskId);
   const ws = await createWorkspace(taskId);
-  yield { type: "start", taskId, title: task.title, instruction: task.instruction, chatModel: model.key };
+  try {
+    yield* loop(task, ws, model, started, signal);
+  } finally {
+    // 正常終了でも、エラーや中止（ブラウザを閉じた等）でも作業フォルダを消す
+    await removeWorkspace(ws);
+  }
+}
+
+async function* loop(
+  task: Awaited<ReturnType<typeof getTask>>,
+  ws: string,
+  model: ModelRef,
+  started: number,
+  signal?: AbortSignal,
+): AsyncGenerator<CodingEvent> {
+  yield { type: "start", taskId: task.id, title: task.title, instruction: task.instruction, chatModel: model.key };
 
   const messages: ChatMessage[] = [
     { role: "system", content: CODING_SYSTEM_PROMPT },
@@ -79,7 +94,7 @@ export async function* runCodingAgent(taskId: string, model: ModelRef, signal?: 
     messages.push({ role: "assistant", content: res.content || null, tool_calls: res.toolCalls });
     for (const call of res.toolCalls) {
       const t1 = Date.now();
-      const result = await runCodingTool(ws, call.function.name, call.function.arguments);
+      const result = await runCodingTool(ws, call.function.name, call.function.arguments, signal);
       toolCalls++;
       if (result.diff?.path.startsWith("test/")) testsTouched = true;
       yield { type: "tool", step, id: call.id, name: call.function.name, args: call.function.arguments, ms: Date.now() - t1, ...result };
@@ -89,7 +104,7 @@ export async function* runCodingAgent(taskId: string, model: ModelRef, signal?: 
   if (!report) report = `（${CODING_MAX_STEPS}ターンの上限に達したため打ち切りました）`;
 
   // AI の自己申告ではなく、こちらでテストを流し直して判定する
-  const v = await runTests(ws);
+  const v = await runTests(ws, signal);
   yield {
     type: "final",
     report,
