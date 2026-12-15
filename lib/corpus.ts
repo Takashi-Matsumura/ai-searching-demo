@@ -17,6 +17,25 @@ export function resolveInCorpus(rel: string | undefined): string {
   return abs;
 }
 
+/**
+ * resolveInCorpus に加え、シンボリックリンクを解決した実体パスでもフォルダ内かを確認する。
+ * また `.git` や `.env` のような隠しファイル・フォルダ（一覧にも出さないもの）は拒否する。
+ */
+export async function resolveInCorpusReal(rel: string | undefined): Promise<string> {
+  const abs = resolveInCorpus(rel);
+  if (toRel(abs).split("/").some((seg) => seg.startsWith(".") && seg !== ".")) {
+    throw new Error(`隠しファイルは参照できません: ${rel}`);
+  }
+  const real = await realpath(abs).catch(() => {
+    throw new Error(`見つかりません: ${toRel(abs)}`);
+  });
+  const corpusReal = await realpath(CORPUS_DIR);
+  if (real !== corpusReal && !real.startsWith(corpusReal + path.sep)) {
+    throw new Error("検索対象フォルダの外は参照できません");
+  }
+  return abs;
+}
+
 export function toRel(abs: string) {
   return path.relative(CORPUS_DIR, abs).split(path.sep).join("/") || ".";
 }
@@ -35,12 +54,8 @@ export async function listFiles(dirAbs = CORPUS_DIR): Promise<string[]> {
 }
 
 export async function readText(abs: string) {
-  // シンボリックリンクでフォルダ外を指していないか、実体パスでも確認する
-  const real = await realpath(abs).catch(() => {
-    throw new Error(`ファイルが見つかりません: ${toRel(abs)}`);
-  });
-  const corpusReal = await realpath(CORPUS_DIR);
-  if (!real.startsWith(corpusReal + path.sep)) throw new Error("検索対象フォルダの外は参照できません");
+  await resolveInCorpusReal(toRel(abs));
+  const real = await realpath(abs);
   const s = await stat(real);
   if (!s.isFile()) throw new Error(`ファイルではありません: ${toRel(abs)}`);
   if (s.size > 1_000_000) throw new Error(`ファイルが大きすぎます: ${toRel(abs)}`);

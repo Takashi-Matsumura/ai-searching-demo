@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { CORPUS_DIR, listFiles, readText, resolveInCorpus, toRel } from "./corpus";
+import { CORPUS_DIR, listFiles, readText, resolveInCorpus, resolveInCorpusReal, toRel } from "./corpus";
 import type { ToolDefinition } from "./llm";
 
 // ─────────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ export async function runTool(name: string, rawArgs: string): Promise<ToolResult
 }
 
 async function listFilesTool(rel?: string): Promise<ToolResult> {
-  const abs = resolveInCorpus(rel);
+  const abs = await resolveInCorpusReal(rel);
   const files = (await listFiles(abs)).map(toRel);
   return {
     command: `rg --files ${toRel(abs)}`,
@@ -116,7 +116,8 @@ async function listFilesTool(rel?: string): Promise<ToolResult> {
 async function grepTool(args: Record<string, unknown>): Promise<ToolResult> {
   const pattern = String(args.pattern ?? "");
   if (!pattern) throw new Error("pattern が空です");
-  const target = toRel(resolveInCorpus(args.path as string | undefined));
+  // rg は引数で直接渡されたシンボリックリンクは辿るので、実体パスでも範囲を確認する（-L は付けない）
+  const target = toRel(await resolveInCorpusReal(args.path as string | undefined));
   const ctx = Math.max(0, Math.min(3, Number(args.context_lines ?? 0) || 0));
 
   // シェルを介さず execFile で起動し、パターンは -e で渡す（コマンドインジェクション対策）

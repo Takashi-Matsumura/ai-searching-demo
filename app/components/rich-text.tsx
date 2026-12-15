@@ -39,9 +39,21 @@ export function Linkify({ text, dark = false }: { text: string; dark?: boolean }
 
 /** AI の回答用の、ごく簡単な Markdown 表示（太字・インラインコード・箇条書き・ファイル参照リンク） */
 export function Answer({ text }: { text: string }) {
+  // Markdown の表（| で始まる連続行）をひとまとまりにする
+  const blocks: (string | string[][])[] = [];
+  for (const line of text.split("\n")) {
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue; // 区切り行 |---|---|
+      const cells = line.trim().slice(1, -1).split("|").map((c) => c.trim());
+      const prev = blocks.at(-1);
+      if (Array.isArray(prev)) prev.push(cells);
+      else blocks.push([cells]);
+    } else blocks.push(line);
+  }
   return (
     <div className="space-y-1.5 text-[15px] leading-7 text-zinc-800">
-      {text.split("\n").map((line, i) => {
+      {blocks.map((line, i) => {
+        if (Array.isArray(line)) return <Table key={i} rows={line} />;
         if (!line.trim()) return <div key={i} className="h-1" />;
         const bullet = /^\s*(?:[-*・]|\d+\.)\s+/.exec(line);
         const body = bullet ? line.slice(bullet[0].length) : line;
@@ -57,6 +69,36 @@ export function Answer({ text }: { text: string }) {
           );
         return <p key={i}>{content}</p>;
       })}
+    </div>
+  );
+}
+
+function Table({ rows }: { rows: string[][] }) {
+  const [head, ...body] = rows;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr>
+            {head.map((c, j) => (
+              <th key={j} className="border-b border-zinc-300 px-2 py-1 text-left font-semibold">
+                <Inline text={c} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((r, k) => (
+            <tr key={k}>
+              {r.map((c, j) => (
+                <td key={j} className="border-b border-zinc-100 px-2 py-1 align-top">
+                  <Inline text={c} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
