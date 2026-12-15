@@ -7,7 +7,9 @@
 - Node.js 22+
 - [LM Studio](https://lmstudio.ai/)（`lms` CLI）
   - チャットモデル: tool calling 対応のもの（既定: ornith-1.0-9b）
-  - 埋め込みモデル: `text-embedding-nomic-embed-text-v1.5`
+  - 埋め込みモデル: `text-embedding-nomic-embed-text-v1.5`（英語中心・軽量）
+  - 比較用（任意）: bge-m3（多言語。`lms get "https://huggingface.co/gpustack/bge-m3-GGUF@Q8_0"`）
+    — LM Studio に読み込まれている埋め込みモデルは UI の「RAG A / B」で選べます
 - ripgrep（`brew install ripgrep`）
 
 ## 起動
