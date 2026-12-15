@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // 検索対象のサンプル資料（アプリのコードではない）
     "corpus/**",
+    "coding-tasks/**",
   ]),
 ]);
 

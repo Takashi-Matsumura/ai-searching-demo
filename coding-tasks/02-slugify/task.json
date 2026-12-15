@@ -1,0 +1,5 @@
+{
+  "title": "slugify 関数の実装",
+  "kind": "機能追加",
+  "instruction": "src/slug.ts の slugify が未実装です。テストに書かれた仕様を満たすように実装してください。"
+}

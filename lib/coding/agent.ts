@@ -1,0 +1,104 @@
+import { chat, type ChatMessage, type Usage } from "../llm";
+import type { ModelRef } from "../providers";
+import { CODING_TOOLS, runCodingTool, type CodingToolResult } from "./tools";
+import { createWorkspace, getTask, runTests } from "./workspace";
+
+export const CODING_MAX_STEPS = 20;
+
+export const CODING_SYSTEM_PROMPT = `あなたは TypeScript プロジェクトを修正するソフトウェアエンジニアです。
+与えられた課題を、ツールを使って実際にファイルを編集して解決してください。
+
+進め方:
+1. まず run_tests を実行し、何が失敗しているかを確認する。
+2. list_files・read_file・grep で関係するコードを読み、原因を特定する。テストは仕様なので、テストではなく実装を直す。
+3. edit_file で最小限の修正をする。編集の前には必ず read_file で現在の内容を確認する。
+4. もう一度 run_tests を実行し、すべて成功したことを確認する。失敗が残っていれば原因を調べて直す。
+5. テストがすべて成功したら、何をどう直したかを日本語で簡潔に報告して終わる。
+
+注意:
+- 実際にツールで編集・テスト実行をせずに「修正しました」と報告してはいけない。
+- テストファイル（test/ 以下）は変更しない。`;
+
+export type CodingEvent =
+  | { type: "start"; taskId: string; title: string; instruction: string; chatModel: string }
+  | { type: "llm"; step: number; reasoning: string; content: string; toolCalls: { id: string; name: string; args: string }[]; usage: Usage; ms: number }
+  | ({ type: "tool"; step: number; id: string; name: string; args: string; ms: number } & CodingToolResult)
+  | {
+      type: "final";
+      report: string;
+      /** プログラム側でテストを流し直した結果（AI の自己申告ではない） */
+      verified: { passed: boolean; pass: number; fail: number };
+      testsTouched: boolean;
+      steps: number;
+      llmCalls: number;
+      toolCalls: number;
+      usage: Usage;
+      ms: number;
+    }
+  | { type: "error"; message: string };
+
+export async function* runCodingAgent(taskId: string, model: ModelRef, signal?: AbortSignal): AsyncGenerator<CodingEvent> {
+  const started = Date.now();
+  const task = await getTask(taskId);
+  const ws = await createWorkspace(taskId);
+  yield { type: "start", taskId, title: task.title, instruction: task.instruction, chatModel: model.key };
+
+  const messages: ChatMessage[] = [
+    { role: "system", content: CODING_SYSTEM_PROMPT },
+    { role: "user", content: `# 課題\n${task.instruction}` },
+  ];
+  const usage: Usage = { prompt_tokens: 0, completion_tokens: 0 };
+  let llmCalls = 0;
+  let toolCalls = 0;
+  let testsTouched = false;
+  let report = "";
+  let step = 1;
+
+  for (; step <= CODING_MAX_STEPS; step++) {
+    const t0 = Date.now();
+    const res = await chat(model, messages, { tools: CODING_TOOLS, signal });
+    llmCalls++;
+    usage.prompt_tokens += res.usage.prompt_tokens;
+    usage.completion_tokens += res.usage.completion_tokens;
+    yield {
+      type: "llm",
+      step,
+      reasoning: res.reasoning,
+      content: res.content,
+      toolCalls: res.toolCalls.map((c) => ({ id: c.id, name: c.function.name, args: c.function.arguments })),
+      usage: res.usage,
+      ms: Date.now() - t0,
+    };
+
+    // ツールを呼ばない = AI が「完了した」と判断した
+    if (res.toolCalls.length === 0) {
+      report = res.content || "（報告が空でした）";
+      break;
+    }
+
+    messages.push({ role: "assistant", content: res.content || null, tool_calls: res.toolCalls });
+    for (const call of res.toolCalls) {
+      const t1 = Date.now();
+      const result = await runCodingTool(ws, call.function.name, call.function.arguments);
+      toolCalls++;
+      if (result.diff?.path.startsWith("test/")) testsTouched = true;
+      yield { type: "tool", step, id: call.id, name: call.function.name, args: call.function.arguments, ms: Date.now() - t1, ...result };
+      messages.push({ role: "tool", tool_call_id: call.id, content: result.output });
+    }
+  }
+  if (!report) report = `（${CODING_MAX_STEPS}ターンの上限に達したため打ち切りました）`;
+
+  // AI の自己申告ではなく、こちらでテストを流し直して判定する
+  const v = await runTests(ws);
+  yield {
+    type: "final",
+    report,
+    verified: { passed: v.passed && !testsTouched, pass: v.pass, fail: v.fail },
+    testsTouched,
+    steps: Math.min(step, CODING_MAX_STEPS),
+    llmCalls,
+    toolCalls,
+    usage,
+    ms: Date.now() - started,
+  };
+}
