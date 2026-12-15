@@ -31,4 +31,6 @@ npm run dev   # http://localhost:3000
 
 ## 安全面
 ツールが触れるのは `CORPUS_DIR` 配下のみ（`../` やシンボリックリンクでの脱出を拒否）。
+サーバは `127.0.0.1` にだけバインドします（`npm run dev` / `npm start`）。`0.0.0.0` などで公開しないでください。
+`proxy.ts` の Host / Origin 検査は DNS リバインディングと CSRF への対策で、ネットワークのアクセス制御ではありません。
 ripgrep はシェルを介さず `execFile` で起動し、パターンは `-e` で渡しています。

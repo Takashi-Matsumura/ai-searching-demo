@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 // このデモの API はローカルのファイルを読み、ローカル LLM を動かす。
-// 同じ PC のブラウザからだけ使えるよう、Host と Origin を検査する。
-//  - Host が localhost 系でない → LAN 内の他端末や DNS リバインディング経由のアクセスとみなして拒否
-//  - Origin が付いていて自分自身でない → 他サイトからのクロスオリジン呼び出しとして拒否
+// 他の端末からのアクセスは「サーバを 127.0.0.1 にだけバインドする」ことで防いでいる
+// （package.json の dev / start スクリプト）。Host ヘッダは送信側が自由に書けるので、
+// ここでの検査はネットワークのアクセス制御ではなく、ブラウザ経由の攻撃への対策:
+//  - Host が localhost 系でない → DNS リバインディング（evil.example を 127.0.0.1 に向ける攻撃）として拒否
+//  - Origin が付いていて自分自身でない → 他サイトからのクロスオリジン呼び出し（CSRF）として拒否
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function hostname(hostHeader: string | null) {
