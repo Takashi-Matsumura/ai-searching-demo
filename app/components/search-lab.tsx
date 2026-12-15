@@ -18,7 +18,7 @@ export type ModelInfo = {
   kind: "chat" | "embedding";
   loaded: boolean;
 };
-type Status = {
+export type Status = {
   providers: { id: string; label: string; baseUrl: string; online: boolean }[];
   models: ModelInfo[];
   defaultChat: string | null;
@@ -26,7 +26,7 @@ type Status = {
 };
 
 /** NDJSON（1行1イベント）のレスポンスを読みながら onEvent を呼ぶ */
-async function streamEvents<T>(url: string, body: unknown, signal: AbortSignal, onEvent: (e: T) => void) {
+export async function streamEvents<T>(url: string, body: unknown, signal: AbortSignal, onEvent: (e: T) => void) {
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -46,7 +46,7 @@ async function streamEvents<T>(url: string, body: unknown, signal: AbortSignal, 
   }
 }
 
-function useRun<T extends { type: string }>(url: string) {
+export function useRun<T extends { type: string }>(url: string) {
   const [events, setEvents] = useState<T[]>([]);
   const [state, setState] = useState<RunState>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -310,7 +310,7 @@ export function SearchLab() {
   );
 }
 
-function StatusBar({ status }: { status: Status | null }) {
+export function StatusBar({ status }: { status: Status | null }) {
   if (!status) return <p className="text-sm text-zinc-400">LLM サーバへの接続を確認中…</p>;
   if (!status.providers.some((p) => p.online))
     return (
@@ -335,7 +335,7 @@ function StatusBar({ status }: { status: Status | null }) {
   );
 }
 
-function ModelSelect(props: {
+export function ModelSelect(props: {
   label: string;
   value: string;
   onChange: (v: string) => void;

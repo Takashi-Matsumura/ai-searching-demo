@@ -4,6 +4,8 @@ import { CODING_TOOLS, runCodingTool, type CodingToolResult } from "./tools";
 import { createWorkspace, getTask, removeWorkspace, runTests } from "./workspace";
 
 export const CODING_MAX_STEPS = 20;
+/** 1回の応答で生成できる最大トークン数。考え込みすぎて止まらなくなる（暴走する）のを防ぐ */
+export const CODING_MAX_TOKENS = 2048;
 
 export const CODING_SYSTEM_PROMPT = `あなたは TypeScript プロジェクトを修正するソフトウェアエンジニアです。
 与えられた課題を、ツールを使って実際にファイルを編集して解決してください。
@@ -21,7 +23,17 @@ export const CODING_SYSTEM_PROMPT = `あなたは TypeScript プロジェクト�
 
 export type CodingEvent =
   | { type: "start"; taskId: string; title: string; instruction: string; chatModel: string }
-  | { type: "llm"; step: number; reasoning: string; content: string; toolCalls: { id: string; name: string; args: string }[]; usage: Usage; ms: number }
+  | {
+      type: "llm";
+      step: number;
+      reasoning: string;
+      content: string;
+      toolCalls: { id: string; name: string; args: string }[];
+      usage: Usage;
+      ms: number;
+      /** 出力の上限で打ち切られた */
+      truncated: boolean;
+    }
   | ({ type: "tool"; step: number; id: string; name: string; args: string; ms: number } & CodingToolResult)
   | {
       type: "final";
@@ -71,7 +83,7 @@ async function* loop(
 
   for (; step <= CODING_MAX_STEPS; step++) {
     const t0 = Date.now();
-    const res = await chat(model, messages, { tools: CODING_TOOLS, signal });
+    const res = await chat(model, messages, { tools: CODING_TOOLS, signal, maxTokens: CODING_MAX_TOKENS });
     llmCalls++;
     usage.prompt_tokens += res.usage.prompt_tokens;
     usage.completion_tokens += res.usage.completion_tokens;
@@ -83,7 +95,17 @@ async function* loop(
       toolCalls: res.toolCalls.map((c) => ({ id: c.id, name: c.function.name, args: c.function.arguments })),
       usage: res.usage,
       ms: Date.now() - t0,
+      truncated: res.finishReason === "length",
     };
+
+    // 上限で打ち切られ、道具も呼べていない: 完了とはみなさず、簡潔に続けるよう促す
+    if (res.finishReason === "length" && res.toolCalls.length === 0) {
+      messages.push({
+        role: "user",
+        content: `（システム）応答が長すぎて ${CODING_MAX_TOKENS} トークンで打ち切られました。考察は短くし、次に実行する道具を1つ呼んでください。`,
+      });
+      continue;
+    }
 
     // ツールを呼ばない = AI が「完了した」と判断した
     if (res.toolCalls.length === 0) {

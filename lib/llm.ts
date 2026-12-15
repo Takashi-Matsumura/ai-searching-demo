@@ -25,12 +25,14 @@ export type ChatResult = {
   reasoning: string;
   toolCalls: ToolCall[];
   usage: Usage;
+  /** "length" なら max_tokens で打ち切られた（生成の暴走など） */
+  finishReason: string;
 };
 
 export async function chat(
   ref: ModelRef,
   messages: ChatMessage[],
-  opts: { tools?: ToolDefinition[]; signal?: AbortSignal } = {},
+  opts: { tools?: ToolDefinition[]; signal?: AbortSignal; maxTokens?: number } = {},
 ): Promise<ChatResult> {
   const res = await fetch(`${ref.provider.baseUrl}/chat/completions`, {
     method: "POST",
@@ -40,12 +42,14 @@ export async function chat(
       messages,
       tools: opts.tools,
       temperature: 0.2,
+      ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
     }),
     signal: opts.signal,
   });
   if (!res.ok) throw new Error(`LLM エラー（${ref.provider.label}）${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = await res.json();
-  const msg = json.choices?.[0]?.message ?? {};
+  const choice = json.choices?.[0] ?? {};
+  const msg = choice.message ?? {};
   // id が空のツール呼び出しを返すサーバもあるので補う（tool メッセージとの対応付けに必要）
   const toolCalls: ToolCall[] = (msg.tool_calls ?? []).map((c: ToolCall, i: number) => ({
     ...c,
@@ -55,6 +59,7 @@ export async function chat(
     content: stripThink(msg.content ?? ""),
     reasoning: msg.reasoning_content ?? extractThink(msg.content ?? ""),
     toolCalls,
+    finishReason: choice.finish_reason ?? "",
     usage: {
       prompt_tokens: json.usage?.prompt_tokens ?? 0,
       completion_tokens: json.usage?.completion_tokens ?? 0,
