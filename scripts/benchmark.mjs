@@ -4,7 +4,8 @@
 //
 // 使い方:
 //   node scripts/benchmark.mjs --chat "llama-8093|/path/model.gguf" --chat "lmstudio|model-id" \
-//     --embed "llama-8090|/path/bge-m3.gguf" [--methods rag,agent,hybrid] [--trials 1] [--out name]
+//     --embed "llama-8090|/path/bge-m3.gguf" [--methods rag,agent,hybrid] [--trials 1] [--trial-offset 0] [--out name]
+//   --trial-offset は既存の結果に試行を追加するときに使う（例: 1回目が済んでいれば 1 を指定すると 2,3 回目として記録）
 //
 // 採点はプリセットの expect（正解に含まれるべき語の正規表現）にすべて一致したら正解、という単純なもの。
 
@@ -19,6 +20,7 @@ const chats = multi("chat");
 const embed = one("embed");
 const methods = one("methods", "rag,agent,hybrid").split(",");
 const trials = Number(one("trials", "1"));
+const trialOffset = Number(one("trial-offset", "0"));
 const outName = one("out", `bench-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}`);
 if (!chats.length || !embed) {
   console.error("--chat（1つ以上）と --embed を指定してください");
@@ -69,7 +71,7 @@ for (const chat of chats) {
           chat,
           method,
           preset: p.label,
-          trial: t,
+          trial: trialOffset + t,
           correct: !err && g.correct,
           missing: g.missing,
           error: err?.message,
@@ -84,7 +86,7 @@ for (const chat of chats) {
         await save();
         const short = chat.split("|")[1].split("/").pop();
         console.log(
-          `${row.correct ? "○" : "×"} ${short} ${method.padEnd(6)} ${p.label} ${(row.ms / 1000).toFixed(1)}s` +
+          `${row.correct ? "○" : "×"} [${row.trial}] ${short} ${method.padEnd(6)} ${p.label} ${(row.ms / 1000).toFixed(1)}s` +
             (row.tools.length ? ` tools=${row.tools.join(",")}` : "") +
             (err ? ` ERROR ${err.message.slice(0, 100)}` : g.missing.length ? ` missing=${g.missing.join(",")}` : ""),
         );
