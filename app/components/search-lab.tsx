@@ -7,16 +7,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FileViewer, type ViewerState } from "./file-viewer";
 import { RetrievalEval } from "./retrieval-eval";
 import { AgentPanel, RagPanel, type RunState } from "./panels";
-import { Answer, FileOpenerContext } from "./rich-text";
+import { FileOpenerContext } from "./rich-text";
 
-type EmbedModel = { id: string; loaded: boolean };
+export type ModelInfo = {
+  key: string;
+  providerId: string;
+  providerLabel: string;
+  id: string;
+  name: string;
+  kind: "chat" | "embedding";
+  loaded: boolean;
+};
 type Status = {
-  ok: boolean;
-  chatModel: string;
-  embedModel: string;
-  chatAvailable?: boolean;
-  embedAvailable?: boolean;
-  embedModels: EmbedModel[];
+  providers: { id: string; label: string; baseUrl: string; online: boolean }[];
+  models: ModelInfo[];
+  defaultChat: string | null;
+  defaultEmbed: string | null;
 };
 
 /** NDJSON（1行1イベント）のレスポンスを読みながら onEvent を呼ぶ */
@@ -82,25 +88,33 @@ export function SearchLab() {
   const [viewer, setViewer] = useState<ViewerState>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // RAG は埋め込みモデルを変えて2つまで並べられる（B は任意）
+  // チャットモデルは全方式で共通（公平に比べるため）。埋め込みは RAG A / B とハイブリッドで使う
+  const [chatModel, setChatModel] = useState("");
   const [embedA, setEmbedA] = useState("");
   const [embedB, setEmbedB] = useState("");
+  const [enabled, setEnabled] = useState({ rag: true, agent: true, hybrid: true });
+
   const rag = useRun<RagEvent>("/api/rag");
   const ragB = useRun<RagEvent>("/api/rag");
   const agent = useRun<AgentEvent>("/api/agentic");
-  const running = rag.state === "running" || ragB.state === "running" || agent.state === "running";
-  const embedModels = status?.embedModels ?? [];
+  const hybrid = useRun<AgentEvent>("/api/agentic");
+  const running = [rag, ragB, agent, hybrid].some((r) => r.state === "running");
+  const chatModels = status?.models.filter((m) => m.kind === "chat") ?? [];
+  const embedModels = status?.models.filter((m) => m.kind === "embedding") ?? [];
 
   useEffect(() => {
     fetch("/api/status")
       .then((r) => r.json())
       .then((s: Status) => {
         setStatus(s);
-        setEmbedA(s.embedModel);
-        // 既定以外の埋め込みモデルがあれば、比較用として B に入れておく
-        setEmbedB(s.embedModels.find((m) => m.id !== s.embedModel)?.id ?? "");
+        const chats = s.models.filter((m) => m.kind === "chat");
+        const embeds = s.models.filter((m) => m.kind === "embedding");
+        const pick = (list: ModelInfo[], def: string | null) =>
+          (list.find((m) => m.key === def) ?? list.find((m) => m.loaded) ?? list[0])?.key ?? "";
+        setChatModel(pick(chats, s.defaultChat));
+        setEmbedA(pick(embeds, s.defaultEmbed));
       })
-      .catch(() => setStatus({ ok: false, chatModel: "?", embedModel: "?", embedModels: [] }));
+      .catch(() => setStatus({ providers: [], models: [], defaultChat: null, defaultEmbed: null }));
   }, []);
 
   const start = async () => {
@@ -109,10 +123,12 @@ export function SearchLab() {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
+    const common = { question: q, topK, chatModel };
     const jobs = [
-      () => rag.run({ question: q, topK, embedModel: embedA || undefined }, ac.signal),
-      ...(embedB ? [() => ragB.run({ question: q, topK, embedModel: embedB }, ac.signal)] : []),
-      () => agent.run({ question: q }, ac.signal),
+      ...(enabled.rag ? [() => rag.run({ ...common, embedModel: embedA }, ac.signal)] : []),
+      ...(enabled.rag && embedB ? [() => ragB.run({ ...common, embedModel: embedB }, ac.signal)] : []),
+      ...(enabled.agent ? [() => agent.run(common, ac.signal)] : []),
+      ...(enabled.hybrid ? [() => hybrid.run({ ...common, embedModel: embedA, hybrid: true }, ac.signal)] : []),
     ];
     if (mode === "parallel") {
       await Promise.all(jobs.map((j) => j()));
@@ -138,6 +154,10 @@ export function SearchLab() {
   const closeViewer = useCallback(() => setViewer(null), []);
 
   const preset = presetIdx !== null ? PRESETS[presetIdx] : null;
+  const label = (key: string) => {
+    const m = status?.models.find((x) => x.key === key);
+    return m ? `${m.name}（${m.providerLabel}）` : "";
+  };
 
   return (
     <FileOpenerContext.Provider value={openFile}>
@@ -194,7 +214,7 @@ export function SearchLab() {
             ) : (
               <button
                 type="submit"
-                disabled={!question.trim()}
+                disabled={!question.trim() || !chatModel || !Object.values(enabled).some(Boolean)}
                 className="rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
               >
                 比較する
@@ -202,33 +222,54 @@ export function SearchLab() {
             )}
           </form>
 
-          <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-zinc-600">
-            <ModelSelect label="RAG A の埋め込み" value={embedA} onChange={setEmbedA} models={embedModels} />
-            <ModelSelect label="RAG B の埋め込み" value={embedB} onChange={setEmbedB} models={embedModels} allowNone />
-            <label className="flex items-center gap-2">
-              RAG の取得件数 k
-              <select
-                value={topK}
-                onChange={(e) => setTopK(Number(e.target.value))}
-                className="rounded-md border border-zinc-300 px-2 py-1"
-              >
-                {[1, 2, 3, 4, 6, 8, 10].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-center gap-2">
-              実行方法
+          <div className="mt-4 grid gap-x-6 gap-y-2 text-sm text-zinc-600 md:grid-cols-2">
+            <ModelSelect label="チャットモデル（全方式共通）" value={chatModel} onChange={setChatModel} models={chatModels} />
+            <ModelSelect label="埋め込み（RAG A・ハイブリッド）" value={embedA} onChange={setEmbedA} models={embedModels} />
+            <ModelSelect label="埋め込み（RAG B・比較用）" value={embedB} onChange={setEmbedB} models={embedModels} allowNone />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2">
+                k
+                <select
+                  value={topK}
+                  onChange={(e) => setTopK(Number(e.target.value))}
+                  className="rounded-md border border-zinc-300 px-2 py-1"
+                >
+                  {[1, 2, 3, 4, 6, 8, 10].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
               <select
                 value={mode}
                 onChange={(e) => setMode(e.target.value as typeof mode)}
                 className="rounded-md border border-zinc-300 px-2 py-1"
+                aria-label="実行方法"
               >
-                <option value="sequential">順番に（時間を公平に比較）</option>
-                <option value="parallel">同時に</option>
+                <option value="sequential">順番に実行（時間を公平に比較）</option>
+                <option value="parallel">同時に実行</option>
               </select>
-            </label>
+            </div>
           </div>
+          <fieldset className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-zinc-600">
+            <legend className="sr-only">実行する方式</legend>
+            <span>実行する方式:</span>
+            {(
+              [
+                ["rag", "RAG"],
+                ["agent", "Agentic（grep）"],
+                ["hybrid", "ハイブリッド"],
+              ] as const
+            ).map(([k, name]) => (
+              <label key={k} className="flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={enabled[k]}
+                  onChange={(e) => setEnabled((v) => ({ ...v, [k]: e.target.checked }))}
+                />
+                {name}
+              </label>
+            ))}
+          </fieldset>
 
           {preset && (
             <div className="mt-4 rounded-lg bg-sky-50 px-4 py-3 text-sm leading-6 text-sky-950">
@@ -238,10 +279,23 @@ export function SearchLab() {
           )}
         </div>
 
-        <div className={`grid gap-5 lg:grid-cols-2 ${embedB ? "xl:grid-cols-3" : ""}`}>
-          <RagPanel events={rag.events} state={rag.state} elapsed={rag.elapsed} model={embedA} tag={embedB ? "A" : undefined} />
-          {embedB && <RagPanel events={ragB.events} state={ragB.state} elapsed={ragB.elapsed} model={embedB} tag="B" />}
-          <AgentPanel events={agent.events} state={agent.state} elapsed={agent.elapsed} />
+        <div className="grid gap-5 lg:grid-cols-2">
+          {enabled.rag && (
+            <RagPanel events={rag.events} state={rag.state} elapsed={rag.elapsed} model={label(embedA)} tag={embedB ? "A" : undefined} />
+          )}
+          {enabled.rag && embedB && (
+            <RagPanel events={ragB.events} state={ragB.state} elapsed={ragB.elapsed} model={label(embedB)} tag="B" />
+          )}
+          {enabled.agent && <AgentPanel events={agent.events} state={agent.state} elapsed={agent.elapsed} variant="grep" />}
+          {enabled.hybrid && (
+            <AgentPanel
+              events={hybrid.events}
+              state={hybrid.state}
+              elapsed={hybrid.elapsed}
+              variant="hybrid"
+              embedLabel={label(embedA)}
+            />
+          )}
         </div>
 
         <p className="text-xs text-zinc-500">
@@ -249,7 +303,7 @@ export function SearchLab() {
           をクリックすると、元の資料を開いて該当行を確認できます。
         </p>
 
-        <RetrievalEval models={embedModels.map((m) => m.id)} topK={topK} />
+        <RetrievalEval models={embedModels} topK={topK} />
       </section>
       <FileViewer state={viewer} onClose={closeViewer} />
     </FileOpenerContext.Provider>
@@ -257,32 +311,26 @@ export function SearchLab() {
 }
 
 function StatusBar({ status }: { status: Status | null }) {
-  if (!status) return <p className="text-sm text-zinc-400">LM Studio への接続を確認中…</p>;
-  if (!status.ok)
+  if (!status) return <p className="text-sm text-zinc-400">LLM サーバへの接続を確認中…</p>;
+  if (!status.providers.some((p) => p.online))
     return (
       <div className="rounded-lg bg-red-50 p-4 text-sm text-red-800">
-        <Answer
-          text={
-            "**LM Studio に接続できません。** ターミナルで `lms server start` を実行し、チャットモデルと埋め込みモデルを読み込んでください。"
-          }
-        />
+        どの LLM サーバにも接続できません。LM Studio（<code>lms server start</code>）か llama.cpp（<code>llama-server</code>
+        ）を起動し、<code>.env.local</code> の <code>LLM_PROVIDERS</code> を確認してください。
       </div>
     );
-  const missing = [
-    !status.chatAvailable && `チャット: ${status.chatModel}`,
-    !status.embedAvailable && `埋め込み: ${status.embedModel}`,
-  ].filter(Boolean);
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-zinc-500">
-      <span className="flex items-center gap-1.5">
-        <span className={`size-2 rounded-full ${missing.length ? "bg-amber-500" : "bg-emerald-500"}`} />
-        LM Studio 接続中
-      </span>
-      <span className="font-mono">chat: {status.chatModel.split("/").pop()}</span>
-      <span className="font-mono">embed: {status.embedModel}</span>
-      {missing.length > 0 && (
-        <span className="text-amber-700">未読み込みのモデル（初回呼び出し時に自動ロードされる場合があります）: {missing.join(" / ")}</span>
-      )}
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
+      {status.providers.map((p) => {
+        const n = status.models.filter((m) => m.providerId === p.id).length;
+        return (
+          <span key={p.id} className="flex items-center gap-1.5" title={p.baseUrl}>
+            <span className={`size-2 rounded-full ${p.online ? "bg-emerald-500" : "bg-zinc-300"}`} />
+            {p.label}
+            <span className="text-zinc-400">{p.online ? `${n}モデル` : "停止中"}</span>
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -291,28 +339,33 @@ function ModelSelect(props: {
   label: string;
   value: string;
   onChange: (v: string) => void;
-  models: EmbedModel[];
+  models: ModelInfo[];
   allowNone?: boolean;
 }) {
+  // プロバイダごとにグループ分けして表示する
+  const groups = [...new Set(props.models.map((m) => m.providerLabel))];
   return (
-    <label className="flex items-center gap-2">
-      {props.label}
+    <label className="flex min-w-0 items-center gap-2">
+      <span className="shrink-0">{props.label}</span>
       <select
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
-        className="max-w-56 rounded-md border border-zinc-300 px-2 py-1"
+        className="min-w-0 flex-1 rounded-md border border-zinc-300 px-2 py-1"
       >
         {props.allowNone && <option value="">なし</option>}
-        {props.models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {shortModel(m.id)}
-          </option>
+        {groups.map((g) => (
+          <optgroup key={g} label={g}>
+            {props.models
+              .filter((m) => m.providerLabel === g)
+              .map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.name}
+                  {m.loaded ? "" : "（未ロード）"}
+                </option>
+              ))}
+          </optgroup>
         ))}
       </select>
     </label>
   );
-}
-
-export function shortModel(id: string) {
-  return id.split("/").pop()!.replace(/^text-embedding-/, "").replace(/\.gguf$/, "");
 }

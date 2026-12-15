@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { CORPUS_DIR, listFiles, readText, resolveInCorpus, resolveInCorpusReal, toRel } from "./corpus";
 import type { ToolDefinition } from "./llm";
+import type { ModelRef } from "./providers";
+import { getIndex, retrieve } from "./rag";
 
 // ─────────────────────────────────────────────────────────────
 // AI に渡す「道具」の定義。
@@ -60,6 +62,31 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
+/**
+ * ハイブリッド型エージェントだけが持つ追加ツール。RAG の「検索」部分をそのまま道具にしたもの。
+ * grep が文字列の一致で探すのに対し、こちらは意味の近さで探す。
+ */
+export const SEMANTIC_SEARCH_TOOL: ToolDefinition = {
+  type: "function",
+  function: {
+    name: "semantic_search",
+    description:
+      "ベクトル検索（意味の近さによる検索）。質問や探したい内容を自然文で渡すと、意味が近い資料の断片を `ファイル:開始行-終了行` とスコア付きで返す。" +
+      "資料での言い回しが分からないとき（例: テレワーク→在宅勤務）や、概念・話題で探したいときに使う。" +
+      "エラーコードや変数名などの完全一致や、該当箇所をすべて列挙したいときは grep の方が確実。",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "探したい内容を表す自然文" },
+        top_k: { type: "integer", description: "返す断片の数（1〜8、省略時は4）" },
+      },
+      required: ["query"],
+    },
+  },
+};
+
+export type ToolContext = { embed?: ModelRef; signal?: AbortSignal };
+
 export type ToolResult = {
   /** 人間向けに表示する、等価なシェルコマンド */
   command: string;
@@ -80,7 +107,7 @@ function shellQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export async function runTool(name: string, rawArgs: string): Promise<ToolResult> {
+export async function runTool(name: string, rawArgs: string, ctx: ToolContext = {}): Promise<ToolResult> {
   let args: Record<string, unknown>;
   try {
     args = rawArgs ? JSON.parse(rawArgs) : {};
@@ -95,6 +122,9 @@ export async function runTool(name: string, rawArgs: string): Promise<ToolResult
         return await grepTool(args);
       case "read_file":
         return await readFileTool(args);
+      case "semantic_search":
+        if (!ctx.embed) return { command: name, output: "エラー: このエージェントは semantic_search を使えません" };
+        return await semanticSearchTool(args, ctx.embed, ctx.signal);
       default:
         return { command: name, output: `エラー: 未知のツール ${name}` };
     }
@@ -164,4 +194,20 @@ function runProcess(cmd: string, args: string[]) {
       resolve({ stdout, stderr, code });
     });
   });
+}
+
+async function semanticSearchTool(args: Record<string, unknown>, ref: ModelRef, signal?: AbortSignal): Promise<ToolResult> {
+  const query = String(args.query ?? "").trim();
+  if (!query) throw new Error("query が空です");
+  const k = Math.max(1, Math.min(8, Number(args.top_k ?? 4) || 4));
+  const { index } = await getIndex(ref);
+  const { hits } = await retrieve(index, ref, query, k, signal);
+  const output = hits
+    .map((h) => `[${h.score.toFixed(3)}] ${h.path}:${h.startLine}-${h.endLine}\n${h.text}`)
+    .join("\n\n---\n\n");
+  return {
+    command: `vector-search --top-k ${k} ${shellQuote(query)}   # ${ref.model.split("/").pop()}`,
+    output: truncate(output),
+    hits: hits.length,
+  };
 }

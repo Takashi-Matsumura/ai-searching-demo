@@ -1,5 +1,6 @@
 import { chat, type ChatMessage, type Usage } from "./llm";
-import { runTool, TOOL_DEFINITIONS } from "./tools";
+import type { ModelRef } from "./providers";
+import { runTool, SEMANTIC_SEARCH_TOOL, TOOL_DEFINITIONS } from "./tools";
 
 export const AGENT_MAX_STEPS = 10;
 
@@ -18,7 +19,17 @@ export const AGENT_SYSTEM_PROMPT = `あなたは社内資料フォルダを調�
 - 根拠となった箇所を \`ファイルパス:行番号\` の形で必ず示す。
 - 資料から分からないことは「資料からは分かりません」と答え、推測で補わない。`;
 
+/** ハイブリッド型では、2種類の検索をどう使い分けるかを追記する */
+export const HYBRID_PROMPT_ADDITION = `
+2種類の検索ツールの使い分け:
+- semantic_search（意味の近さで探す）: 資料での言い回しが分からないとき、話題・概念で探したいとき。最初の当たりづけに向く。
+- grep（文字列の一致で探す）: エラーコード・変数名・人名・番号などの完全一致、該当箇所をすべて列挙したいとき。
+- semantic_search で見つけた用語（例: 資料上の正式な呼び方）を使って grep し直すと、取りこぼしを防げる。`;
+
+export type AgentMode = "grep" | "hybrid";
+
 export type AgentEvent =
+  | { type: "start"; mode: AgentMode; chatModel: string; embedModel?: string }
   | { type: "llm"; step: number; reasoning: string; content: string; toolCalls: { id: string; name: string; args: string }[]; usage: Usage; ms: number }
   | { type: "tool"; step: number; id: string; name: string; args: string; command: string; output: string; hits?: number; ms: number }
   | { type: "final"; answer: string; steps: number; llmCalls: number; toolCalls: number; usage: Usage; ms: number }
@@ -29,16 +40,25 @@ export type AgentEvent =
  *   1. 会話履歴 + ツール定義を LLM に渡す
  *   2. LLM が「このツールをこの引数で呼んで」と返してきたら、それを実行して結果を履歴に追加
  *   3. LLM がツールを呼ばずに文章を返したら、それが最終回答
+ * embed を渡すとハイブリッド型になり、ベクトル検索（semantic_search）も道具として使える。
  */
-export async function* runAgent(question: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+export async function* runAgent(
+  question: string,
+  opts: { chat: ModelRef; embed?: ModelRef },
+  signal?: AbortSignal,
+): AsyncGenerator<AgentEvent> {
   const started = Date.now();
+  const hybrid = !!opts.embed;
+  const tools = hybrid ? [...TOOL_DEFINITIONS, SEMANTIC_SEARCH_TOOL] : TOOL_DEFINITIONS;
   const messages: ChatMessage[] = [
-    { role: "system", content: AGENT_SYSTEM_PROMPT },
+    { role: "system", content: AGENT_SYSTEM_PROMPT + (hybrid ? HYBRID_PROMPT_ADDITION : "") },
     { role: "user", content: question },
   ];
   const usage: Usage = { prompt_tokens: 0, completion_tokens: 0 };
   let llmCalls = 0;
   let toolCallCount = 0;
+
+  yield { type: "start", mode: hybrid ? "hybrid" : "grep", chatModel: opts.chat.key, embedModel: opts.embed?.key };
 
   for (let step = 1; step <= AGENT_MAX_STEPS + 1; step++) {
     const isLast = step > AGENT_MAX_STEPS;
@@ -51,7 +71,7 @@ export async function* runAgent(question: string, signal?: AbortSignal): AsyncGe
     }
 
     const t0 = Date.now();
-    const res = await chat(messages, { tools: isLast ? undefined : TOOL_DEFINITIONS, signal });
+    const res = await chat(opts.chat, messages, { tools: isLast ? undefined : tools, signal });
     llmCalls++;
     usage.prompt_tokens += res.usage.prompt_tokens;
     usage.completion_tokens += res.usage.completion_tokens;
@@ -84,7 +104,7 @@ export async function* runAgent(question: string, signal?: AbortSignal): AsyncGe
 
     for (const call of res.toolCalls) {
       const t1 = Date.now();
-      const result = await runTool(call.function.name, call.function.arguments);
+      const result = await runTool(call.function.name, call.function.arguments, { embed: opts.embed, signal });
       toolCallCount++;
       yield {
         type: "tool",

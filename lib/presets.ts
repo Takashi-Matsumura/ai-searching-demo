@@ -5,6 +5,8 @@ export type Preset = {
   point: string;
   /** 正解の根拠となる箇所（このファイルのこの文字列を含むチャンクが取れれば「検索成功」）。検索精度の評価に使う */
   gold: { path: string; text: string }[];
+  /** 自動採点用: 正しい回答に含まれているべき語（正規表現）。すべて含まれていれば正解とみなす */
+  expect: string[];
 };
 
 export const PRESETS: Preset[] = [
@@ -16,6 +18,7 @@ export const PRESETS: Preset[] = [
     gold: [
       { path: "engineering/error-codes.md", text: "**E-4031**" },
     ],
+    expect: ["ラベル再発行", "ステータスページ"],
   },
   {
     label: "網羅的な列挙",
@@ -28,6 +31,7 @@ export const PRESETS: Preset[] = [
       { path: "src/services/payment.ts", text: "callGateway(orderId, amount), MAX_RETRY_COUNT" },
       { path: "src/jobs/nightly-sync.ts", text: "MAX_RETRY_COUNT * 2" },
     ],
+    expect: ["label|ラベル", "payment|決済", "nightly|夜間", "10"],
   },
   {
     label: "言い換え（語彙のズレ）",
@@ -37,6 +41,7 @@ export const PRESETS: Preset[] = [
     gold: [
       { path: "hr/remote-work-policy.md", text: "通勤手当（定期代）は日割りで支給しない" },
     ],
+    expect: ["日割り|支給しない|支給されない|支給されません|出ません"],
   },
   {
     label: "複数ホップ（参照を辿る）",
@@ -47,6 +52,7 @@ export const PRESETS: Preset[] = [
       { path: "engineering/runbooks/payment-outage.md", text: "最初に決済基盤チームのリーダーへ電話" },
       { path: "org/contacts.md", text: "佐伯 恭平 | 4127" },
     ],
+    expect: ["4127"],
   },
   {
     label: "時系列の集約",
@@ -58,6 +64,7 @@ export const PRESETS: Preset[] = [
       { path: "engineering/changelog.md", text: "旧CSV一括取込機能を廃止" },
       { path: "org/meeting-notes/2024-08-20.md", text: "FAX通知は 2024年9月末をもって廃止" },
     ],
+    expect: ["v1", "CSV", "FAX"],
   },
   {
     label: "ふわっとした質問",
@@ -67,5 +74,6 @@ export const PRESETS: Preset[] = [
     gold: [
       { path: "hr/onboarding.md", text: "## 最初の1週間" },
     ],
+    expect: ["メンター", "ミルキーウェイ|操作研修"],
   },
 ];

@@ -13,17 +13,18 @@ const sec = (ms: number) => `${(ms / 1000).toFixed(1)}秒`;
 // 共通の枠
 // ─────────────────────────────────────────────────────────────
 function PanelShell(props: {
-  accent: "amber" | "violet";
+  accent: "amber" | "violet" | "emerald";
   title: string;
   subtitle: string;
   state: RunState;
   elapsed: number;
   children: ReactNode;
 }) {
-  const accent =
-    props.accent === "amber"
-      ? { bar: "bg-amber-500", chip: "bg-amber-50 text-amber-800 ring-amber-200" }
-      : { bar: "bg-violet-500", chip: "bg-violet-50 text-violet-800 ring-violet-200" };
+  const accent = {
+    amber: { bar: "bg-amber-500", chip: "bg-amber-50 text-amber-800 ring-amber-200" },
+    violet: { bar: "bg-violet-500", chip: "bg-violet-50 text-violet-800 ring-violet-200" },
+    emerald: { bar: "bg-emerald-500", chip: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  }[props.accent];
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white">
       <div className={`h-1 ${accent.bar}`} />
@@ -106,7 +107,7 @@ export function RagPanel({
     <PanelShell
       accent="amber"
       title={`RAG${tag ? ` ${tag}` : ""}（ベクトル検索）`}
-      subtitle={`埋め込み: ${model.split("/").pop()?.replace(/^text-embedding-/, "") || "既定"} ／ 何を読むかは類似度の計算が決める`}
+      subtitle={`埋め込み: ${model || "既定"} ／ 何を読むかは類似度の計算が決める`}
       state={state}
       elapsed={elapsed}
     >
@@ -221,7 +222,20 @@ function Step({ n, title, done, children }: { n: number; title: string; done: bo
 // ─────────────────────────────────────────────────────────────
 // Agentic パネル: 「考える → ツールを使う → 結果を読む」の繰り返しを時系列で表示
 // ─────────────────────────────────────────────────────────────
-export function AgentPanel({ events, state, elapsed }: { events: AgentEvent[]; state: RunState; elapsed: number }) {
+export function AgentPanel({
+  events,
+  state,
+  elapsed,
+  variant,
+  embedLabel,
+}: {
+  events: AgentEvent[];
+  state: RunState;
+  elapsed: number;
+  variant: "grep" | "hybrid";
+  embedLabel?: string;
+}) {
+  const hybrid = variant === "hybrid";
   const turns = events.filter((e) => e.type === "llm");
   const fin = events.find((e) => e.type === "final");
   const err = events.find((e) => e.type === "error");
@@ -232,9 +246,13 @@ export function AgentPanel({ events, state, elapsed }: { events: AgentEvent[]; s
 
   return (
     <PanelShell
-      accent="violet"
-      title="Agentic 検索（grep などのツール）"
-      subtitle="AI が自分で検索語を考え、結果を見て次の一手を決める"
+      accent={hybrid ? "emerald" : "violet"}
+      title={hybrid ? "ハイブリッド型エージェント" : "Agentic 検索（grep などのツール）"}
+      subtitle={
+        hybrid
+          ? `grep に加えてベクトル検索（semantic_search）も道具として使える。埋め込み: ${embedLabel || "既定"}`
+          : "AI が自分で検索語を考え、結果を見て次の一手を決める"
+      }
       state={state}
       elapsed={elapsed}
     >
@@ -245,7 +263,11 @@ export function AgentPanel({ events, state, elapsed }: { events: AgentEvent[]; s
           const tools = events.filter((e) => e.type === "tool" && e.step === t.step) as Extract<AgentEvent, { type: "tool" }>[];
           return (
             <li key={t.step} className="relative pl-8">
-              <span className="absolute top-0 left-0 flex size-6 items-center justify-center rounded-full bg-violet-500 text-xs font-semibold text-white">
+              <span
+                className={`absolute top-0 left-0 flex size-6 items-center justify-center rounded-full text-xs font-semibold text-white ${
+                  hybrid ? "bg-emerald-500" : "bg-violet-500"
+                }`}
+              >
                 {t.step}
               </span>
               <p className="text-sm font-medium">
@@ -302,10 +324,12 @@ function ToolCard({
   const lines = result?.output.split("\n") ?? [];
   const preview = lines.slice(0, 8).join("\n");
   const zero = result?.hits === 0;
+  const semantic = name === "semantic_search";
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100">
       <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-1.5 text-[11px] text-zinc-400">
         <span className="truncate font-mono" title={args}>
+          {semantic && <span className="mr-1.5 rounded bg-amber-400/20 px-1 text-amber-300">ベクトル検索</span>}
           {name}({args})
         </span>
         {result?.hits !== undefined && (

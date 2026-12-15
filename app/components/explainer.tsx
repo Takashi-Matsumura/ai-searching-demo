@@ -1,6 +1,6 @@
-import { AGENT_MAX_STEPS, AGENT_SYSTEM_PROMPT } from "@/lib/agent";
+import { AGENT_MAX_STEPS, AGENT_SYSTEM_PROMPT, HYBRID_PROMPT_ADDITION } from "@/lib/agent";
 import { RAG_SYSTEM_PROMPT } from "@/lib/rag";
-import { TOOL_DEFINITIONS } from "@/lib/tools";
+import { SEMANTIC_SEARCH_TOOL, TOOL_DEFINITIONS } from "@/lib/tools";
 import type { ReactNode } from "react";
 
 function Box({ children, tone }: { children: ReactNode; tone: "amber" | "violet" | "zinc" }) {
@@ -82,6 +82,9 @@ export function HowItWorks() {
           <li>＋ 事前準備（インデックス）不要。資料を更新してもすぐ反映</li>
           <li>＋ 0件なら言い換え、参照があれば辿る、と自分で軌道修正できる</li>
           <li>− LLM を何度も呼ぶので遅く、トークンも多い。検索の質は tool calling の賢さ次第</li>
+          <li className="text-emerald-800">
+            ◎ ハイブリッド型: RAG のベクトル検索も「道具の一つ」として渡し、grep と使い分けさせる
+          </li>
         </ul>
       </div>
     </section>
@@ -102,6 +105,10 @@ export function UnderTheHood() {
       <div className="mt-4 space-y-2">
         <Detail title="Agentic 検索のシステムプロンプト">{AGENT_SYSTEM_PROMPT}</Detail>
         <Detail title="ツール定義（OpenAI 互換の tools パラメータ）">{JSON.stringify(TOOL_DEFINITIONS, null, 2)}</Detail>
+        <Detail title="ハイブリッド型で追加されるプロンプト">{HYBRID_PROMPT_ADDITION.trim()}</Detail>
+        <Detail title="ハイブリッド型で追加されるツール（semantic_search）">
+          {JSON.stringify(SEMANTIC_SEARCH_TOOL, null, 2)}
+        </Detail>
         <Detail title="RAG のシステムプロンプト">{RAG_SYSTEM_PROMPT}</Detail>
       </div>
     </section>

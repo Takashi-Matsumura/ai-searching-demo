@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Linkify } from "./rich-text";
+import type { ModelInfo } from "./search-lab";
 
 type GoldResult = { path: string; text: string; rank: number | null };
 type PresetResult = {
@@ -11,15 +12,14 @@ type PresetResult = {
   gold: GoldResult[];
   top: { path: string; startLine: number; endLine: number; score: number }[];
 };
-type ModelResult = { model: string; dims: number; chunks: number; indexMs: number; cached: boolean; presets: PresetResult[] };
+type ModelResult = { model: string; label: string; dims: number; chunks: number; indexMs: number; cached: boolean; presets: PresetResult[] };
 
-const short = (id: string) => id.split("/").pop()!.replace(/^text-embedding-/, "").replace(/\.gguf$/, "");
 
 /**
  * LLM を通さず「検索だけ」を埋め込みモデル間で比べる表。
  * 正解の根拠（各プリセットに定義）を含むチャンクが、類似度ランキングの何位に来たかを見る。
  */
-export function RetrievalEval({ models, topK }: { models: string[]; topK: number }) {
+export function RetrievalEval({ models, topK }: { models: ModelInfo[]; topK: number }) {
   const [data, setData] = useState<{ topK: number; results: ModelResult[] } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -32,7 +32,7 @@ export function RetrievalEval({ models, topK }: { models: string[]; topK: number
       const res = await fetch("/api/retrieval-eval", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ models, topK }),
+        body: JSON.stringify({ models: models.map((m) => m.key), topK }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
@@ -77,7 +77,7 @@ export function RetrievalEval({ models, topK }: { models: string[]; topK: number
                 <th className="border-b border-zinc-200 py-2 pr-3 font-medium text-zinc-500">質問の種類</th>
                 {data.results.map((r) => (
                   <th key={r.model} className="border-b border-zinc-200 px-3 py-2 font-mono text-xs font-medium">
-                    {short(r.model)}
+                    {r.label}
                     <span className="block font-sans font-normal text-zinc-400">
                       {r.dims}次元・{r.chunks}チャンク
                     </span>

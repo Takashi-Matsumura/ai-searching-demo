@@ -1,21 +1,14 @@
 import { connection } from "next/server";
-import { CHAT_MODEL, EMBED_MODEL, LLM_BASE_URL, listModels } from "@/lib/llm";
+import { listAllModels } from "@/lib/providers";
 
-/** LM Studio に繋がるか、どのモデルが使えるかを返す */
+/** 設定されているプロバイダと、そこで使えるモデルの一覧を返す */
 export async function GET() {
   await connection();
-  try {
-    const models = await listModels();
-    const embedModels = models.filter((m) => m.type === "embeddings");
-    return Response.json({
-      ok: true,
-      chatModel: CHAT_MODEL,
-      embedModel: EMBED_MODEL,
-      chatAvailable: models.some((m) => m.id === CHAT_MODEL),
-      embedAvailable: embedModels.some((m) => m.id === EMBED_MODEL),
-      embedModels,
-    });
-  } catch {
-    return Response.json({ ok: false, chatModel: CHAT_MODEL, embedModel: EMBED_MODEL, baseUrl: LLM_BASE_URL, embedModels: [] });
-  }
+  const { providers, models } = await listAllModels();
+  return Response.json({
+    providers,
+    models,
+    defaultChat: process.env.DEFAULT_CHAT_MODEL ?? null,
+    defaultEmbed: process.env.DEFAULT_EMBED_MODEL ?? null,
+  });
 }

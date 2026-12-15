@@ -19,9 +19,21 @@ export function ndjsonResponse<T>(gen: (signal: AbortSignal) => AsyncGenerator<T
 }
 
 export async function readQuestion(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as { question?: unknown; topK?: unknown; embedModel?: unknown };
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   const question = typeof body.question === "string" ? body.question.trim().slice(0, 500) : "";
   const topK = Math.max(1, Math.min(10, Number(body.topK) || 4));
-  const embedModel = typeof body.embedModel === "string" ? body.embedModel : undefined;
-  return { question, topK, embedModel };
+  return {
+    question,
+    topK,
+    /** モデルは "プロバイダID|モデルID" の key で受け取り、サーバ側で実在するか検証する */
+    chatModel: str(body.chatModel),
+    embedModel: str(body.embedModel),
+    hybrid: body.hybrid === true,
+  };
+}
+
+/** エラーを 400 の JSON で返す小道具 */
+export function badRequest(e: unknown) {
+  return Response.json({ error: (e as Error).message }, { status: 400 });
 }

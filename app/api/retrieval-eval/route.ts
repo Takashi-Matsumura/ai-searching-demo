@@ -1,5 +1,5 @@
-import { resolveEmbedModel } from "@/lib/embed-models";
 import { PRESETS } from "@/lib/presets";
+import { resolveModel, shortName } from "@/lib/providers";
 import { getIndex, retrieve } from "@/lib/rag";
 
 /**
@@ -10,16 +10,16 @@ import { getIndex, retrieve } from "@/lib/rag";
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as { models?: unknown; topK?: unknown };
   const topK = Math.max(1, Math.min(10, Number(body.topK) || 4));
-  const requested = Array.isArray(body.models) ? body.models.filter((m): m is string => typeof m === "string").slice(0, 4) : [];
+  const requested = Array.isArray(body.models) ? body.models.filter((m): m is string => typeof m === "string").slice(0, 8) : [];
   try {
-    const models = await Promise.all(requested.map((m) => resolveEmbedModel(m)));
+    const models = await Promise.all(requested.map((m) => resolveModel(m, "embedding")));
     const results = [];
-    for (const model of models) {
+    for (const ref of models) {
       const t0 = Date.now();
-      const { index, cached } = await getIndex(model);
+      const { index, cached } = await getIndex(ref);
       const presets = [];
       for (const p of PRESETS) {
-        const { hits } = await retrieve(index, model, p.question, index.chunks.length, request.signal);
+        const { hits } = await retrieve(index, ref, p.question, index.chunks.length, request.signal);
         const gold = p.gold.map((g) => {
           const rank = hits.findIndex((h) => h.path === g.path && h.text.includes(g.text)) + 1;
           return { ...g, rank: rank || null };
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
           top: hits.slice(0, topK).map((h) => ({ path: h.path, startLine: h.startLine, endLine: h.endLine, score: h.score })),
         });
       }
-      results.push({ model, dims: index.dims, chunks: index.chunks.length, indexMs: index.builtMs, cached, ms: Date.now() - t0, presets });
+      results.push({ model: ref.key, label: `${shortName(ref.model)}（${ref.provider.label}）`, dims: index.dims, chunks: index.chunks.length, indexMs: index.builtMs, cached, ms: Date.now() - t0, presets });
     }
     return Response.json({ topK, results });
   } catch (e) {
