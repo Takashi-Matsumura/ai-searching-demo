@@ -133,7 +133,10 @@ async function* loop(
   }
   if (!report) report = `（${CODING_MAX_STEPS}ターンの上限に達したため打ち切りました）`;
 
-  // AI の自己申告ではなく、こちらでテストを流し直して判定する
+  // AI の自己申告ではなく、こちらでテストを流し直して判定する。
+  // ※ 改ざんを完全には防げない: AI のコードはテストと同じ子プロセスで動くので、node:assert や組み込みのオブジェクトを
+  //   書き換えれば、テストの判定そのものを偽れる。防いでいるのは、テストファイルの書き換え・偽の集計の出力・途中終了まで。
+  //   verified.passed は「善意の AI がテストを通せたか」を測るもので、悪意のあるコードへの防御ではない。
   const v = await runTests(ws, signal);
   const testsTouched = (await hashTests(ws)) !== testsHash;
   yield {
