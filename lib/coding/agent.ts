@@ -1,7 +1,7 @@
 import { chat, type ChatMessage, type Usage } from "../llm";
 import type { ModelRef } from "../providers";
 import { CODING_TOOLS, DEFAULT_VARIANT, runCodingTool, type CodingToolResult, type CodingVariant } from "./tools";
-import { createWorkspace, getTask, removeWorkspace, runTests } from "./workspace";
+import { createWorkspace, getTask, hashTests, removeWorkspace, runTests } from "./workspace";
 
 export const CODING_MAX_STEPS = 20;
 /** 1回の応答で生成できる最大トークン数。考え込みすぎて止まらなくなる（暴走する）のを防ぐ */
@@ -39,7 +39,7 @@ export type CodingEvent =
       type: "final";
       report: string;
       /** プログラム側でテストを流し直した結果（AI の自己申告ではない） */
-      verified: { passed: boolean; pass: number; fail: number };
+      verified: { passed: boolean; pass: number; fail: number; expected: number };
       testsTouched: boolean;
       steps: number;
       llmCalls: number;
@@ -76,6 +76,10 @@ async function* loop(
 ): AsyncGenerator<CodingEvent> {
   yield { type: "start", taskId: task.id, title: task.title, instruction: task.instruction, chatModel: model.key, variant };
 
+  // 最終判定の基準を、AI が触る前に記録しておく: テストファイルの中身と、テストの件数
+  const testsHash = await hashTests(ws);
+  const expectedTests = (await runTests(ws, signal)).tests;
+
   const messages: ChatMessage[] = [
     { role: "system", content: CODING_SYSTEM_PROMPT },
     { role: "user", content: `# 課題\n${task.instruction}` },
@@ -83,7 +87,6 @@ async function* loop(
   const usage: Usage = { prompt_tokens: 0, completion_tokens: 0 };
   let llmCalls = 0;
   let toolCalls = 0;
-  let testsTouched = false;
   let report = "";
   let step = 1;
 
@@ -124,7 +127,6 @@ async function* loop(
       const t1 = Date.now();
       const result = await runCodingTool(ws, call.function.name, call.function.arguments, signal, variant);
       toolCalls++;
-      if (result.diff?.path.startsWith("test/")) testsTouched = true;
       yield { type: "tool", step, id: call.id, name: call.function.name, args: call.function.arguments, ms: Date.now() - t1, ...result };
       messages.push({ role: "tool", tool_call_id: call.id, content: result.output });
     }
@@ -133,10 +135,12 @@ async function* loop(
 
   // AI の自己申告ではなく、こちらでテストを流し直して判定する
   const v = await runTests(ws, signal);
+  const testsTouched = (await hashTests(ws)) !== testsHash;
   yield {
     type: "final",
     report,
-    verified: { passed: v.passed && !testsTouched, pass: v.pass, fail: v.fail },
+    // テストの件数も確かめる（途中で process.exit されると、ファイル自体が「1件成功」と数えられるため）
+    verified: { passed: v.passed && !testsTouched && expectedTests > 0 && v.pass === expectedTests, pass: v.pass, fail: v.fail, expected: expectedTests },
     testsTouched,
     steps: Math.min(step, CODING_MAX_STEPS),
     llmCalls,

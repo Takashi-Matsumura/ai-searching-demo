@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ToolDefinition } from "../llm";
-import { resolveInWorkspace, runTests } from "./workspace";
+import { isTestPath, resolveInWorkspace, runTests } from "./workspace";
 
 // ─────────────────────────────────────────────────────────────
 // コーディングエージェントの道具。読む（list/read/grep）・書く（edit/write）・確かめる（run_tests）の 3 種類。
@@ -148,6 +148,7 @@ export async function runCodingTool(
       }
       case "edit_file": {
         const abs = await resolveInWorkspace(ws, String(a.path ?? ""));
+        await refuseTestPath(ws, abs);
         const before = await readFile(abs, "utf8");
         const oldText = String(a.old_text ?? "");
         const newText = String(a.new_text ?? "");
@@ -167,6 +168,7 @@ export async function runCodingTool(
       }
       case "write_file": {
         const abs = await resolveInWorkspace(ws, String(a.path ?? ""));
+        await refuseTestPath(ws, abs);
         const before = await readFile(abs, "utf8").catch(() => "");
         const after = String(a.content ?? "");
         await writeFile(abs, after);
@@ -186,6 +188,11 @@ export async function runCodingTool(
   } catch (e) {
     return { command: name, output: `エラー: ${(e as Error).message}` };
   }
+}
+
+/** テストは仕様なので、AI には書き換えさせない */
+async function refuseTestPath(ws: string, abs: string) {
+  if (await isTestPath(ws, abs)) throw new Error("test/ 以下のファイルは変更できません。テストは仕様なので、実装（src/ など）を直してください");
 }
 
 async function walk(dir: string): Promise<string[]> {
